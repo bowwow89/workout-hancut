@@ -18,7 +18,7 @@
   const validGroup=g=>groups.includes(g)?g:'기타';
   const cleanEx=e=>({name:trim(e?.name),group:validGroup(e?.group),sets:Math.round(num(e?.sets,3,1,30)),reps:Math.round(num(e?.reps,10,1,500)),kg:num(e?.kg,'',0,2000),rest:Math.round(num(e?.rest,90,0,1200))});
   const cleanLogEx=e=>({name:trim(e?.name),group:validGroup(e?.group),rest:Math.round(num(e?.rest,90,0,1200)),target:trim(e?.target,90),sets:(Array.isArray(e?.sets)?e.sets:[]).slice(0,30).map(s=>({reps:num(s?.reps,'',0,500),kg:num(s?.kg,'',0,2000)}))});
-  const clean=d=>({
+  const clean=d=>({weekly:splitCalendar.clean(d?.weekly),
     routines:(Array.isArray(d?.routines)?d.routines:[]).slice(0,200).map(r=>({id:trim(r.id)||uid(),name:trim(r.name),group:validGroup(r.group),mode:mode(r.mode),exercises:(Array.isArray(r.exercises)?r.exercises:[]).slice(0,60).map(cleanEx).filter(e=>e.name)})).filter(r=>r.name),
     logs:(Array.isArray(d?.logs)?d.logs:[]).slice(0,3000).map(r=>({id:trim(r.id)||uid(),date:day(r.date),name:trim(r.name),note:trim(r.note,500),exercises:(Array.isArray(r.exercises)?r.exercises:[]).slice(0,60).map(cleanLogEx).filter(e=>e.name)})).filter(r=>r.name)
   });
@@ -70,7 +70,7 @@
     const i=data.routines.findIndex(r=>r.id===routine.id);
     if(i<0&&data.routines.length>=200){rMessage='루틴은 최대 200개까지 저장할 수 있어.';drawRoutine();return;}
     if(i<0)data.routines.unshift(clone(routine));else data.routines[i]=clone(routine);
-    rMessage=save()?'루틴 저장했어.':'현재 화면에만 저장됐어. 백업을 받아줘.';drawRoutine();
+    rMessage=save()?'루틴 저장했어.':'현재 화면에만 저장됐어. 백업을 받아줘.';drawRoutine();weekly.linked(routine);
   }
   function drawRoutine(){
     const edit=h('div',{class:'wo-fields'},inp('루틴 이름',routine.name,v=>routine.name=v,{maxlength:70,placeholder:'예: 월요일 등·이두'}),select('묶을 부위',vals(groups),routine.group,v=>{routine.group=v;drawRoutine();}),select('휴식 프리셋',Object.entries(modes).map(([k,v])=>[k,v.label]),routine.mode,v=>{routine.mode=v;drawRoutine();}));
@@ -115,7 +115,7 @@
       if(file.size>8*1024*1024)throw new Error();
       const d=JSON.parse(await file.text());if(d.format!==key||!Array.isArray(d.routines)||!Array.isArray(d.logs))throw new Error();
       if(!confirm('백업을 불러오면 이 브라우저의 현재 루틴과 기록을 바꿔. 계속할까?')){e.target.value='';return;}
-      data=clean(d);routine=freshRoutine();log=freshLog();rMessage='';lMessage=save()?'백업을 불러왔어.':'백업을 열었지만 브라우저에는 저장되지 않았어.';
+      weekly.reset();data=clean(d);routine=freshRoutine();log=freshLog();rMessage='';lMessage=save()?'백업을 불러왔어.':'백업을 열었지만 브라우저에는 저장되지 않았어.';
       stopSession();drawRoutine();drawLog();
     }catch(_){lMessage='이 사이트에서 만든 JSON 백업 파일을 선택해줘.';drawLog();}
   }
@@ -171,7 +171,14 @@ function refresh(){
  b.append(h('strong',{},d.getDate()));if(data.logs.some(l=>l.date===date))b.classList.add('marked');week.append(b)
  }
  const plans=data.routines.filter(r=>r.exercises.length);
- const r=plans[selected]||plans[0]||starter;
+ const p=data.weekly,d=splitCalendar.at(p,today());
+ const linked=d&&!d.rest&&weekly.find(d);
+ const top=p?weekly.front(p,d):week;
+ if(!session&&d&&(d.rest||!linked)){
+  const body=h('div',{class:'restBox'},h('h2',{},d.rest?'오늘은 휴식일':'오늘의 운동'),text('wo-muted',d.rest?'오늘은 쉬어 가세요. 운동 순번은 다음 운동일에 이어집니다.':splitCalendar.label(d)+' 루틴을 선택하거나 새로 만들어 주세요.'),mainBtn(d.rest?'주간 계획 보기':'루틴 연결하기',()=>weekly.open()));
+  home.replaceChildren(...(warning()?[warning()]:[]),top,body);return
+ }
+ const r=linked||plans[selected]||plans[0]||starter;
  const list=session?.plan||r.exercises;
  const item=session&&data.logs.find(l=>l.id===session.id);
  const count=i=>item?.exercises[i]?.sets.length||0;
@@ -188,7 +195,7 @@ function refresh(){
  let card;
  if(!session){
  card=h('div',{class:'cover'},h('small',{},plans.length?'내 루틴':'추천 루틴'),h('h1',{},r.name),text('',list.length+'개 운동   ·   총 '+total+'세트'),mainBtn('▶　오늘 운동 시작',()=>start(r)));
- if(plans.length>1)card.prepend(select('루틴 선택',plans.map((p,i)=>[i,p.name]),plans.indexOf(r),v=>{selected=+v;refresh()}));
+ if(!linked&&plans.length>1)card.prepend(select('루틴 선택',plans.map((p,i)=>[i,p.name]),plans.indexOf(r),v=>{selected=+v;refresh()}));
  }else{
  const s=session,i=s.index,e=list[i],n=count(i);
  const prev=item?.exercises[i]?.sets.at(-1)||data.logs.filter(l=>l.id!==s.id&&l.date<=today()).sort((a,b)=>b.date.localeCompare(a.date)).flatMap(l=>l.exercises).find(x=>x.name===e.name&&x.sets.length)?.sets.at(-1);
@@ -219,10 +226,23 @@ function refresh(){
  n<e.sets?mainBtn((n+1)+' / '+e.sets+' 세트 완료',record):mainBtn(done===total?'기록 확인하기':'다음 운동',()=>{if(done===total)finish();else{s.index=list.findIndex((x,j)=>count(j)<x.sets);refresh()}}),
  h('div',{class:'split'},rest,done?btn('마지막 세트 취소',()=>{s.index=last;s.order?.pop();deadline=0;persist();item.exercises[last].sets.pop();if(done===1)data.logs=data.logs.filter(x=>x.id!==s.id);save();drawLog();refresh()},'link'):done?'저장 완료 ✓':''));
  }
- home.replaceChildren(...(warning()?[warning()]:[]),...(session?[]:[week]),h('div',{class:'layout'},card,h('div',{},queue,...(session?[]:[btn('＋  새 루틴 만들기',()=>{routine=freshRoutine();drawRoutine();showPage('routine')},'new')]))));tickQuick()
+ home.replaceChildren(...(warning()?[warning()]:[]),...(session?[]:[top]),h('div',{class:'layout'},card,h('div',{},queue,...(session?[]:[btn('＋  새 루틴 만들기',()=>{routine=freshRoutine();drawRoutine();showPage('routine')},'new')]))));tickQuick()
 }
+const weekly=installSplit({h,btn,text,select,actions,today,read:()=>data,save,refresh,clone,catalog,create:(name,list)=>{
+ routine={...freshRoutine(),name,group:list.length===1?list[0].group:'전신',exercises:list.map(cleanEx)};
+ weekly.bind(routine.id);rMessage='루틴을 저장한 다음 주간 분할도 저장해 주세요.';drawRoutine();showPage('routine')
+}});
+window.openWeekly=()=>weekly.open();
 window.refreshToday=refresh;
-drawRoutine();drawLog();refresh();if(!['guide','routine','log','row'].includes(location.hash.slice(1)))showPage('today');
+let renderedDate=today();
+function checkDate(){
+ if(renderedDate!==today()){
+ renderedDate=today();if(session&&session.date!==renderedDate)stopSession();refresh()
+ }
+}
+document.addEventListener('visibilitychange',checkDate);setInterval(checkDate,30000);
+if(location.hash==='#split')weekly.open();
+drawRoutine();drawLog();refresh();if(!['guide','routine','log','row','split'].includes(location.hash.slice(1)))showPage('today');
 
 
 })();
