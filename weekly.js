@@ -42,7 +42,7 @@ const splitCalendar=(()=>{
  return {make,clean,at,parts,presets,label,md,weekday,monday,valid,iso,dateNum};
 })();
 
-function installSplit({h,btn,text,select,actions,today,read,save,refresh,clone,catalog,create}){
+function installSplit({h,btn,text,select,actions,today,read,save,guard,refresh,clone,catalog,create}){
  const {make,at,parts,presets,label,md,weekday,monday,valid,iso,dateNum}=splitCalendar;
  const panel=document.getElementById('split-panel');
  let draft=null,week=0,i=0,dirty=false,notice='',all=false,linking=null;
@@ -80,7 +80,7 @@ function installSplit({h,btn,text,select,actions,today,read,save,refresh,clone,c
   showPage('split');draw()
  }
  function change(){dirty=true;notice='';draw()}
- function apply(){
+ function apply(){guard(()=>{
   for(let j=0;j<(draft.slots.length===4?4:7);j++){
    const slot=draft.slots[j];
    if((draft.slots.length===4?draft.active.some(Boolean):draft.active[j])&&(!slot.parts.length||draft.type===3&&slot.parts.length!==2)){
@@ -90,7 +90,7 @@ function installSplit({h,btn,text,select,actions,today,read,save,refresh,clone,c
   read().weekly=clone(draft);dirty=false;
   notice=save()?'주간 분할을 저장했어요.':'브라우저 저장 실패 · 기록에서 백업해 주세요.';
   refresh();draw();scrollTo(0,0)
- }
+ });}
  function draw(){
   const p=draft,date=dateAt(p,week,i),d=at(p,date),cycle=p.slots.length===4,slot=d.slot;
   const head=row(h('h2',{},'주간 분할'),actions(button('오늘 보기',()=>{showPage('today');refresh()},'link'),button('저장',apply,'wo-btn wo-primary')));
@@ -134,9 +134,9 @@ function installSplit({h,btn,text,select,actions,today,read,save,refresh,clone,c
    if(find(d))detail.append(note(find(d).exercises.map(e=>e.name).join(' · ')));
   }
   const footer=actions(button('주간 분할 저장',apply,'wo-btn wo-primary'),button('되돌리기',()=>{dirty=false;open()}));
-  if(read().weekly)footer.append(button('계획 해제',()=>{
+  if(read().weekly)footer.append(button('계획 해제',()=>guard(()=>{
    if(confirm('주간 계획만 해제할까요? 루틴과 기록은 남습니다.')){read().weekly=null;save();reset();refresh();showPage('today')}
-  },'link'));
+  }),'link'));
   const days=h('div',{class:'agenda'},...p.active.map((_,j)=>{
    const s=dateAt(p,week,j),x=at(p,s);
    const b=button('',()=>{i=j;all=false;draw();panel.querySelector('.editor').scrollIntoView({block:'nearest'})},'agendaRow');
